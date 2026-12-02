@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>القرآن الكريم</title>
+<style>
+:root{--bg:#faf6ec;--fg:#222;--card:#fff;--accent:#1b6b4a;--bd:#e3dac3}
+body.dark{--bg:#14181c;--fg:#e8e8e8;--card:#1d242b;--accent:#4fc08d;--bd:#2c353d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:'Amiri','Traditional Arabic',serif}
+header{background:var(--accent);color:#fff;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
+header h1{margin:0;font-size:22px;flex:1}
+button,select,input{font-family:inherit;font-size:16px;padding:6px 10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--fg)}
+button{cursor:pointer}
+main{display:flex;gap:16px;max-width:1200px;margin:auto;padding:16px}
+#list{width:300px;flex-shrink:0;max-height:calc(100vh - 90px);overflow:auto;position:sticky;top:70px;align-self:flex-start}
+.surah{padding:10px;border:1px solid var(--bd);background:var(--card);border-radius:8px;margin-bottom:6px;cursor:pointer;display:flex;justify-content:space-between}
+.surah:hover,.surah.active{border-color:var(--accent)}
+#reader{flex:1;min-width:0}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
+.ayah{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:10px}
+.ayah.playing{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.text{font-size:var(--fs,30px);line-height:2.1}
+.num{color:var(--accent);font-size:.7em}
+.tafsir{display:none;margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd);font-size:18px;line-height:1.9;opacity:.9}
+.tafsir.show{display:block}
+.mini{font-size:14px;padding:3px 8px;margin-top:6px;margin-left:6px}
+.bism{text-align:center;font-size:30px;margin:10px 0}
+.legend{font-size:14px;display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.legend span{padding:2px 8px;border-radius:6px;background:var(--card);border:1px solid var(--bd)}
+.tj-h,.tj-s,.tj-l{color:#9aa0a6}.tj-n,.tj-p,.tj-m,.tj-o{color:#e67e22}.tj-q{color:#2e86de}
+.tj-c,.tj-f{color:#27ae60}.tj-w,.tj-i,.tj-a,.tj-u,.tj-d,.tj-b{color:#16a085}.tj-g{color:#e84393}
+#msg{padding:20px;text-align:center}
+@media(max-width:800px){main{flex-direction:column}#list{width:100%;max-height:220px;position:static}}
+</style>
+</head>
+<body>
+<header>
+  <h1>القرآن الكريم</h1>
+  <input id="q" placeholder="ابحث في الآيات...">
+  <button id="sb">بحث</button>
+  <button id="dm">🌙 ليلي</button>
+</header>
+<main>
+  <aside id="list"></aside>
+  <section id="reader">
+    <div class="controls">
+      <select id="reciter"></select>
+      <select id="tafsirSel">
+        <option value="ar.muyassar">التفسير الميسر</option>
+        <option value="ar.jalalayn">تفسير الجلالين</option>
+        <option value="ar.qurtubi">تفسير القرطبي</option>
+        <option value="ar.baghawi">تفسير البغوي</option>
+        <option value="ar.waseet">التفسير الوسيط</option>
+      </select>
+      <label><input type="checkbox" id="tj"> تجويد (ألوان)</label>
+      <button id="fm">A−</button><button id="fp">A+</button>
+      <button id="playAll">▶ تشغيل السورة</button>
+      <button id="stop">⏹</button>
+    </div>
+    <div class="legend" id="legend" style="display:none">
+      <span class="tj-n">مدود</span><span class="tj-q">قلقلة</span><span class="tj-g">غنة</span>
+      <span class="tj-f">إخفاء</span><span class="tj-a">إدغام</span><span class="tj-h">حروف لا تُنطق</span>
+    </div>
+    <div id="msg">اختر سورة من القائمة</div>
+    <div id="ayahs"></div>
+  </section>
+</main>
+<audio id="audio"></audio>
+<script>
+const API='https://api.alquran.cloud/v1';
+const RECITERS={'ar.alafasy':'مشاري العفاسي','ar.abdulbasitmurattal':'عبد الباسط (مرتل)','ar.husary':'الحصري','ar.minshawi':'المنشاوي','ar.hudhaify':'الحذيفي','ar.shaatree':'أبو بكر الشاطري','ar.mahermuaiqly':'ماهر المعيقلي','ar.abdurrahmaansudais':'السديس','ar.ahmedajamy':'أحمد العجمي','ar.saoodshuraym':'سعود الشريم'};
+const $=id=>document.getElementById(id);
+let cur=null,queue=[],idx=0,data=null;
+$('reciter').innerHTML=Object.entries(RECITERS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+const fetchJ=async u=>{const r=await fetch(u);const j=await r.json();if(j.code!==200)throw new Error(j.data||'error');return j.data};
+const toAr=n=>String(n).replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[d]);
+function tajweed(t){return t.replace(/\[([a-z])(?::\d+)?\[([^\]]*)\]/g,(m,c,x)=>`<span class="tj-${c}">${x}</span>`)}
+function stripBism(t){
+  const w=t.split(' ');
+  const plain=w[0].replace(/\[[a-z](?::\d+)?\[|\]/g,'').replace(/[\u064B-\u065F\u0670\u0640]/g,'');
+  return (plain==='بسم'&&w.length>4)?w.slice(4).join(' '):t;
+}
+async function init(){
+  const s=await fetchJ(API+'/surah');
+  $('list').innerHTML=s.map(x=>`<div class="surah" data-n="${x.number}"><span>${toAr(x.number)}. ${x.name}</span><small>${toAr(x.numberOfAyahs)} آية</small></div>`).join('');
+  $('list').onclick=e=>{const el=e.target.closest('.surah');if(el)load(+el.dataset.n)};
+  const last=+localStorage.getItem('lastSurah');if(last)load(last);
+}
+async function load(n){
+  cur=n;localStorage.setItem('lastSurah',n);
+  document.querySelectorAll('.surah').forEach(e=>e.classList.toggle('active',+e.dataset.n===n));
+  $('msg').textContent='جاري التحميل...';$('ayahs').innerHTML='';stopAudio();
+  const ed=$('tj').checked?'quran-tajweed':'quran-uthmani';
+  try{
+    const [q,t,a]=await Promise.all([fetchJ(`${API}/surah/${n}/${ed}`),fetchJ(`${API}/surah/${n}/${$('tafsirSel').value}`),fetchJ(`${API}/surah/${n}/${$('reciter').value}`)]);
+    data={q,t,a};render();
+  }catch(e){$('msg').textContent='تعذر التحميل: '+e.message}
+}
+function render(){
+  const {q,t}=data;$('msg').textContent='سورة '+q.name;
+  const hasB=q.number!==1&&q.number!==9;
+  let h=hasB?'<div class="bism">بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</div>':'';
+  q.ayahs.forEach((ay,i)=>{
+    let txt=ay.text;
+    if(i===0&&hasB)txt=stripBism(txt);
+    txt=$('tj').checked?tajweed(txt):txt;
+    h+=`<div class="ayah" id="a${i}"><div class="text">${txt} <span class="num">﴿${toAr(ay.numberInSurah)}﴾</span></div>
+    <button class="mini" onclick="playFrom(${i})">▶ استماع</button>
+    <button class="mini" onclick="document.getElementById('t${i}').classList.toggle('show')">تفسير</button>
+    <div class="tafsir" id="t${i}">${t.ayahs[i].text}</div></div>`;
+  });
+  $('ayahs').innerHTML=h;
+}
+function playFrom(i){queue=data.a.ayahs.map(x=>x.audio);idx=i;playIdx()}
+function playIdx(){
+  if(idx>=queue.length)return stopAudio();
+  document.querySelectorAll('.ayah').forEach((e,i)=>e.classList.toggle('playing',i===idx));
+  const au=$('audio');au.src=queue[idx];au.play();
+  $('a'+idx)?.scrollIntoView({behavior:'smooth',block:'center'});
+}
+$('audio').onended=()=>{idx++;playIdx()};
+function stopAudio(){$('audio').pause();document.querySelectorAll('.playing').forEach(e=>e.classList.remove('playing'))}
+$('playAll').onclick=()=>data&&playFrom(0);
+$('stop').onclick=stopAudio;
+$('reciter').onchange=()=>cur&&load(cur);
+$('tafsirSel').onchange=()=>cur&&load(cur);
+$('tj').onchange=()=>{$('legend').style.display=$('tj').checked?'flex':'none';cur&&load(cur)};
+let fs=30;const setFs=d=>{fs+=d;document.documentElement.style.setProperty('--fs',fs+'px')};
+$('fp').onclick=()=>setFs(2);$('fm').onclick=()=>setFs(-2);
+$('dm').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('dark',document.body.classList.contains('dark')?1:0)};
+if(localStorage.getItem('dark')==1)document.body.classList.add('dark');
+async function search(){
+  const k=$('q').value.trim();if(!k)return;
+  $('msg').textContent='جاري البحث...';$('ayahs').innerHTML='';
+  try{
+    const r=await fetchJ(`${API}/search/${encodeURIComponent(k)}/all/quran-simple`);
+    $('msg').textContent=`عدد النتائج: ${toAr(r.count)} (أول 100 نتيجة)`;
+    $('ayahs').innerHTML=r.matches.slice(0,100).map(m=>`<div class="ayah"><div class="text">${m.text} <span class="num">﴿${m.surah.name} - ${toAr(m.numberInSurah)}﴾</span></div><button class="mini" onclick="load(${m.surah.number})">فتح السورة</button></div>`).join('');
+  }catch(e){$('msg').textContent='لا توجد نتائج'}
+}
+$('sb').onclick=search;$('q').onkeydown=e=>e.key==='Enter'&&search();
+init();
+</script>
+</body>
+</html>
